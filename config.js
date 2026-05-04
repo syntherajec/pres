@@ -86,4 +86,8 @@ const APP_CONFIG = {
   maxPresets: 100,
   defaultAmount: 50,
   openrouterEndpoint: "https://openrouter.ai/api/v1/chat/completions",
+  defaultModels: [],
+  modelTimeout: 15000,   // 15 detik timeout per model
+  modelStagger: 150,     // 150ms jeda antar model saat race
+  maxRetryPerKey: 1,     // retry 1x sebelum pindah key
 };
