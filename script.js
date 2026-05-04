@@ -3,7 +3,7 @@
 // ===== STATE =====
 let state = {
   apiKeys: [],
-  model: "meta-llama/llama-3.1-8b-instruct:free",
+  models: [],
   currentKeyIndex: 0,
   activeTab: "specific",
   selectedStyle: null,
@@ -33,7 +33,7 @@ function loadFromStorage() {
     if (saved) {
       const cfg = JSON.parse(saved);
       state.apiKeys = cfg.apiKeys || [];
-      state.model = cfg.model || state.model;
+      state.models  = cfg.models  || [];
     }
     const hist = localStorage.getItem("presetforge_history");
     if (hist) state.history = JSON.parse(hist);
@@ -43,7 +43,7 @@ function loadFromStorage() {
 function saveToStorage() {
   localStorage.setItem("presetforge_config", JSON.stringify({
     apiKeys: state.apiKeys,
-    model: state.model,
+    models:  state.models,
   }));
   localStorage.setItem("presetforge_history", JSON.stringify(state.history.slice(0, 20)));
 }
@@ -109,7 +109,35 @@ function renderMultiGrid() {
   });
 }
 
-// ===== SETTINGS RENDER =====
+// ===== RENDER MODELS =====
+function renderModels() {
+  const list = document.getElementById("modelsList");
+  if (state.models.length === 0) {
+    list.innerHTML = "";
+    return;
+  }
+  list.innerHTML = state.models.map((model, i) => `
+    <div class="api-key-row">
+      <span class="api-key-label">Model ${i + 1}</span>
+      <input type="text" value="${model}" placeholder="contoh: meta-llama/llama-3.1-8b-instruct:free" data-index="${i}">
+      <button class="remove-key-btn" data-index="${i}">✕</button>
+    </div>
+  `).join("");
+
+  list.querySelectorAll("input").forEach(inp => {
+    inp.addEventListener("change", () => {
+      state.models[parseInt(inp.dataset.index)] = inp.value.trim();
+    });
+  });
+  list.querySelectorAll(".remove-key-btn").forEach(btn => {
+    btn.addEventListener("click", () => {
+      state.models.splice(parseInt(btn.dataset.index), 1);
+      renderModels();
+    });
+  });
+}
+
+// ===== RENDER API KEYS =====
 function renderApiKeys() {
   const list = document.getElementById("apiKeysList");
   if (state.apiKeys.length === 0) {
@@ -150,7 +178,7 @@ function setupEventListeners() {
       item.classList.add("active");
       document.querySelectorAll(".page").forEach(p => p.classList.remove("active"));
       document.getElementById(`page-${page}`).classList.add("active");
-      if (page === "settings") { renderApiKeys(); loadSettingsUI(); }
+      if (page === "settings") { renderModels(); renderApiKeys(); }
       if (page === "history") renderHistory();
     });
   });
@@ -201,52 +229,62 @@ function setupEventListeners() {
   // Download all
   document.getElementById("downloadAllBtn").addEventListener("click", downloadAll);
 
-  // Settings
+  // Add model
+  document.getElementById("addModelBtn").addEventListener("click", () => {
+    state.models.push("");
+    renderModels();
+  });
+
+  // Add key
   document.getElementById("addKeyBtn").addEventListener("click", () => {
     state.apiKeys.push("");
     renderApiKeys();
   });
 
+  // Save settings
   document.getElementById("saveSettingsBtn").addEventListener("click", saveSettings);
-
-  document.getElementById("modelSelect").addEventListener("change", e => {
-    state.model = e.target.value;
-  });
-}
-
-function loadSettingsUI() {
-  document.getElementById("modelSelect").value = state.model;
-  renderApiKeys();
 }
 
 function saveSettings() {
-  // Rebuild dari input fields secara fresh
-  const inputs = document.querySelectorAll("#apiKeysList input");
+  // Rebuild models dari input fields
+  const modelInputs = document.querySelectorAll("#modelsList input");
+  const newModels = [];
+  modelInputs.forEach(inp => {
+    const val = inp.value.trim();
+    if (val.length > 0) newModels.push(val);
+  });
+  state.models = newModels;
+
+  // Rebuild keys dari input fields
+  const keyInputs = document.querySelectorAll("#apiKeysList input");
   const newKeys = [];
-  inputs.forEach(inp => {
+  keyInputs.forEach(inp => {
     const val = inp.value.trim();
     if (val.length > 0) newKeys.push(val);
   });
   state.apiKeys = newKeys;
   if (state.currentKeyIndex >= state.apiKeys.length) state.currentKeyIndex = 0;
-  state.model = document.getElementById("modelSelect").value;
+
   saveToStorage();
   updateApiStatus();
+  renderModels();
   renderApiKeys();
+
   const fb = document.getElementById("saveFeedback");
   fb.textContent = "✓ Tersimpan!";
   setTimeout(() => fb.textContent = "", 2000);
 }
 
 function updateApiStatus() {
-  const dot = document.getElementById("statusDot");
+  const dot   = document.getElementById("statusDot");
   const label = document.getElementById("statusLabel");
   if (state.apiKeys.length === 0) {
     dot.className = "status-dot";
     label.textContent = "Belum ada API key";
   } else {
     dot.className = "status-dot ok";
-    label.textContent = `${state.apiKeys.length} API key aktif`;
+    const modelInfo = state.models.length > 0 ? ` · ${state.models.length} model` : "";
+    label.textContent = `${state.apiKeys.length} key aktif${modelInfo}`;
   }
 }
 
@@ -258,8 +296,11 @@ async function startGenerate() {
     alert("⚠️ Tambahkan API key dulu di Settings!");
     return;
   }
+  if (state.models.length === 0) {
+    alert("⚠️ Tambahkan minimal 1 model dulu di Settings!");
+    return;
+  }
 
-  // Tentukan style yang dipakai
   let stylesToUse = [];
   if (state.activeTab === "specific") {
     if (!state.selectedStyle) { alert("Pilih salah satu style dulu!"); return; }
@@ -280,10 +321,10 @@ async function startGenerate() {
   document.getElementById("generateBtnText").textContent = "Sedang Generate...";
 
   const progressSection = document.getElementById("progressSection");
-  const resultsSection = document.getElementById("resultsSection");
-  const presetList = document.getElementById("presetList");
+  const resultsSection  = document.getElementById("resultsSection");
+  const presetList      = document.getElementById("presetList");
   progressSection.style.display = "block";
-  resultsSection.style.display = "none";
+  resultsSection.style.display  = "none";
   presetList.innerHTML = "";
   document.getElementById("progressBar").style.width = "0%";
   document.getElementById("progressCount").textContent = "0 / 0";
@@ -291,13 +332,11 @@ async function startGenerate() {
   const total = state.amount;
   let done = 0;
 
-  // Bagi preset per style
   const distribution = distributePresets(stylesToUse, total);
 
   for (const { styleId, count } of distribution) {
     for (let i = 0; i < count; i++) {
       updateProgress(done, total, `Generating preset ${done + 1} dari ${total}...`);
-
       const preset = await generateSinglePreset(styleId, i, count);
       if (preset) {
         state.generatedPresets.push(preset);
@@ -308,15 +347,12 @@ async function startGenerate() {
     }
   }
 
-  // Selesai
   finalizeGenerate(total);
 }
 
 function distributePresets(styles, total) {
-  if (styles[0] === "random") {
-    return [{ styleId: "random", count: total }];
-  }
-  const perStyle = Math.floor(total / styles.length);
+  if (styles[0] === "random") return [{ styleId: "random", count: total }];
+  const perStyle  = Math.floor(total / styles.length);
   const remainder = total % styles.length;
   return styles.map((id, i) => ({ styleId: id, count: perStyle + (i < remainder ? 1 : 0) }));
 }
@@ -324,11 +360,12 @@ function distributePresets(styles, total) {
 function updateProgress(done, total, label) {
   document.getElementById("progressLabel").textContent = label;
   document.getElementById("progressCount").textContent = `${done} / ${total}`;
-  document.getElementById("progressBar").style.width = `${(done / total) * 100}%`;
+  document.getElementById("progressBar").style.width   = `${(done / total) * 100}%`;
   document.getElementById("activeKeyInfo").textContent =
-    `API Key aktif: Key ${state.currentKeyIndex + 1} dari ${state.apiKeys.length}`;
+    `API Key aktif: Key ${state.currentKeyIndex + 1} dari ${state.apiKeys.length} · ${state.models.length} model di-race`;
 }
 
+// ===== CORE: RACE SEMUA MODEL, FALLBACK KE KEY BERIKUTNYA =====
 async function generateSinglePreset(styleId, index, total) {
   const styleInfo = styleId === "random"
     ? { name: "Random", cat: "Random", swatch: ["#808080", "#606060", "#404040"] }
@@ -336,30 +373,164 @@ async function generateSinglePreset(styleId, index, total) {
 
   const prompt = buildPrompt(styleId, styleInfo, index);
 
-  let attempts = 0;
   const totalKeys = state.apiKeys.length;
-  const startIndex = state.currentKeyIndex;
-  while (attempts < totalKeys) {
-    const apiKey = state.apiKeys[state.currentKeyIndex];
-    try {
-      const response = await callOpenRouter(apiKey, prompt);
-      const parsed = parsePresetResponse(response, styleInfo, index);
-      return parsed;
-    } catch (err) {
-      console.warn(`Key ${state.currentKeyIndex + 1} gagal: ${err.message}. Coba key berikutnya...`);
-      state.currentKeyIndex = (state.currentKeyIndex + 1) % totalKeys;
-      attempts++;
-      if (attempts >= totalKeys) break;
+
+  for (let keyAttempt = 0; keyAttempt < totalKeys; keyAttempt++) {
+    const keyIndex = (state.currentKeyIndex + keyAttempt) % totalKeys;
+    const apiKey   = state.apiKeys[keyIndex];
+
+    // Update UI key aktif
+    state.currentKeyIndex = keyIndex;
+
+    // Retry 1x per key
+    for (let retry = 0; retry <= APP_CONFIG.maxRetryPerKey; retry++) {
+      try {
+        const result = await raceModels(apiKey, prompt);
+        if (result) return parsePresetResponse(result, styleInfo, index);
+      } catch (err) {
+        console.warn(`Key ${keyIndex + 1} retry ${retry}: ${err.message}`);
+      }
     }
+
+    console.warn(`Key ${keyIndex + 1} gagal semua model, coba key berikutnya...`);
   }
 
-  // Fallback: generate tanpa API
-  console.warn("Semua API key gagal, pakai fallback lokal");
+  // Semua key habis → fallback lokal
+  console.warn("Semua key & model gagal, pakai fallback lokal");
   return generateFallbackPreset(styleInfo, index);
 }
 
+/**
+ * Kirim ke semua model secara parallel dengan stagger,
+ * pakai Promise.race — yang respon duluan dipakai, sisanya di-abort.
+ */
+async function raceModels(apiKey, prompt) {
+  const models    = state.models;
+  const timeout   = APP_CONFIG.modelTimeout;
+  const stagger   = APP_CONFIG.modelStagger;
+  const controllers = models.map(() => new AbortController());
+
+  // Buat promise per model dengan stagger
+  const promises = models.map((model, i) =>
+    new Promise(async (resolve, reject) => {
+      // Stagger: model ke-i tunggu i * stagger ms sebelum kirim
+      await sleep(i * stagger);
+
+      // Jika sudah di-abort sebelum sempat kirim (karena model lain menang), skip
+      if (controllers[i].signal.aborted) {
+        reject(new Error("aborted before send"));
+        return;
+      }
+
+      try {
+        const text = await callOpenRouter(apiKey, model, prompt, controllers[i].signal, timeout);
+        resolve({ text, modelIndex: i });
+      } catch (err) {
+        reject(err);
+      }
+    })
+  );
+
+  // Race: tunggu yang pertama berhasil (resolve)
+  try {
+    const winner = await promiseAnyPolyfill(promises);
+
+    // Abort semua model lain
+    controllers.forEach((ctrl, i) => {
+      if (i !== winner.modelIndex) ctrl.abort();
+    });
+
+    return winner.text;
+  } catch (err) {
+    // Semua model gagal untuk key ini
+    throw new Error("Semua model gagal untuk key ini");
+  }
+}
+
+/**
+ * Promise.any polyfill — resolve saat SALAH SATU promise resolve,
+ * reject hanya jika SEMUA reject.
+ */
+function promiseAnyPolyfill(promises) {
+  return new Promise((resolve, reject) => {
+    let rejectedCount = 0;
+    const errors = [];
+    promises.forEach((p, i) => {
+      p.then(val => resolve(val)).catch(err => {
+        errors[i] = err;
+        rejectedCount++;
+        if (rejectedCount === promises.length) {
+          reject(new AggregateError(errors, "All models failed"));
+        }
+      });
+    });
+  });
+}
+
+function sleep(ms) {
+  return new Promise(resolve => setTimeout(resolve, ms));
+}
+
+// ===== API CALL =====
+async function callOpenRouter(apiKey, model, prompt, signal, timeout = 15000) {
+  // Timeout via AbortController terpisah, digabung dengan signal dari luar
+  const timeoutController = new AbortController();
+  const timeoutId = setTimeout(() => timeoutController.abort(), timeout);
+
+  // Gabungkan signal: abort jika salah satu trigger
+  const combinedSignal = anySignal([signal, timeoutController.signal]);
+
+  try {
+    const response = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "Authorization": `Bearer ${apiKey}`,
+        "HTTP-Referer": "https://presetforge.app",
+        "X-Title": "PresetForge",
+      },
+      body: JSON.stringify({
+        model,
+        messages: [{ role: "user", content: prompt }],
+        max_tokens: 600,
+        temperature: 0.9,
+      }),
+      signal: combinedSignal,
+    });
+
+    if (!response.ok) {
+      const err = await response.json().catch(() => ({}));
+      throw new Error(err.error?.message || `HTTP ${response.status}`);
+    }
+
+    const data = await response.json();
+    const text = data.choices?.[0]?.message?.content || "";
+    if (!text) throw new Error("Empty response");
+    return text;
+  } finally {
+    clearTimeout(timeoutId);
+  }
+}
+
+/**
+ * Gabungkan beberapa AbortSignal — abort jika salah satu trigger.
+ * Fallback manual jika browser tidak support AbortSignal.any
+ */
+function anySignal(signals) {
+  if (typeof AbortSignal !== "undefined" && AbortSignal.any) {
+    return AbortSignal.any(signals);
+  }
+  const controller = new AbortController();
+  signals.forEach(sig => {
+    if (sig.aborted) { controller.abort(); return; }
+    sig.addEventListener("abort", () => controller.abort(), { once: true });
+  });
+  return controller.signal;
+}
+
+// ===== PROMPT =====
 function buildPrompt(styleId, styleInfo, index) {
-  const isRandom = styleId === "random";
+  const isRandom  = styleId === "random";
   const styleDesc = isRandom
     ? "completely random creative style — be unique and unexpected"
     : `"${styleInfo.name}" style (${styleInfo.cat} category)`;
@@ -396,48 +567,22 @@ Return ONLY valid JSON, no explanation, no markdown:
 Make preset ${index + 1} unique from previous ones. Be creative with the parameters.`;
 }
 
-async function callOpenRouter(apiKey, prompt) {
-  const response = await fetch("https://openrouter.ai/api/v1/chat/completions", {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "Authorization": `Bearer ${apiKey}`,
-      "HTTP-Referer": "https://presetforge.app",
-      "X-Title": "PresetForge",
-    },
-    body: JSON.stringify({
-      model: state.model,
-      messages: [{ role: "user", content: prompt }],
-      max_tokens: 600,
-      temperature: 0.9,
-    }),
-  });
-
-  if (!response.ok) {
-    const err = await response.json().catch(() => ({}));
-    throw new Error(err.error?.message || `HTTP ${response.status}`);
-  }
-
-  const data = await response.json();
-  const text = data.choices?.[0]?.message?.content || "";
-  return text;
-}
-
+// ===== PARSE RESPONSE =====
 function parsePresetResponse(text, styleInfo, index) {
   try {
-    const clean = text.replace(/```json|```/g, "").trim();
+    const clean     = text.replace(/```json|```/g, "").trim();
     const jsonMatch = clean.match(/\{[\s\S]*\}/);
     if (!jsonMatch) throw new Error("No JSON found");
     const parsed = JSON.parse(jsonMatch[0]);
 
     return {
-      id: `preset_${Date.now()}_${index}`,
-      name: parsed.name || `${styleInfo.name} Preset ${index + 1}`,
+      id:          `preset_${Date.now()}_${index}`,
+      name:        parsed.name        || `${styleInfo.name} Preset ${index + 1}`,
       description: parsed.description || styleInfo.cat,
-      style: parsed.style || styleInfo.cat,
-      swatch: parsed.swatch || styleInfo.swatch,
-      video: parsed.video || {},
-      type: state.presetType,
+      style:       parsed.style       || styleInfo.cat,
+      swatch:      parsed.swatch      || styleInfo.swatch,
+      video:       parsed.video       || {},
+      type:        state.presetType,
       generatedAt: new Date().toISOString(),
     };
   } catch (e) {
@@ -445,59 +590,60 @@ function parsePresetResponse(text, styleInfo, index) {
   }
 }
 
+// ===== FALLBACK LOKAL =====
 function generateFallbackPreset(styleInfo, index) {
-  // Fallback berbasis algoritma matematika jika API gagal
   const seed = index * 137 + Date.now() % 1000;
-  const rng = (min, max, offset = 0) => {
+  const rng  = (min, max, offset = 0) => {
     const val = Math.sin(seed + offset) * 10000;
     return Math.round((val - Math.floor(val)) * (max - min) + min);
   };
 
   const catPresets = {
-    "Korean": { brightness: rng(5,20,1), contrast: rng(-10,10,2), saturation: rng(-20,10,3), temperature: rng(-10,10,4), shadows: rng(10,40,5), fade: rng(10,30,6), grain: rng(0,15,7) },
-    "Cinematic": { brightness: rng(-20,5,1), contrast: rng(10,40,2), saturation: rng(-30,0,3), temperature: rng(-20,20,4), shadows: rng(-30,-5,5), highlights: rng(-20,10,6), vignette: rng(20,50,7) },
-    "Y2K": { brightness: rng(0,20,1), contrast: rng(0,30,2), saturation: rng(10,50,3), temperature: rng(-30,30,4), grain: rng(10,40,5), sharpness: rng(30,70,6) },
-    "Vintage": { brightness: rng(-10,10,1), contrast: rng(-10,20,2), saturation: rng(-40,-10,3), temperature: rng(10,40,4), fade: rng(20,50,5), grain: rng(20,60,6) },
-    "Moody": { brightness: rng(-30,-5,1), contrast: rng(10,40,2), saturation: rng(-20,10,3), shadows: rng(-40,-10,4), vignette: rng(30,70,5) },
-    "Minimal": { brightness: rng(5,20,1), contrast: rng(-10,10,2), saturation: rng(-30,-5,3), temperature: rng(-5,5,4), fade: rng(5,20,5) },
-    "Aesthetic": { brightness: rng(0,15,1), contrast: rng(-10,15,2), saturation: rng(-15,15,3), temperature: rng(0,20,4), fade: rng(5,25,5) },
-    "Neon": { brightness: rng(0,10,1), contrast: rng(20,50,2), saturation: rng(30,80,3), sharpness: rng(40,80,4) },
-    "Warm": { brightness: rng(0,15,1), contrast: rng(0,20,2), saturation: rng(0,20,3), temperature: rng(20,50,4) },
-    "Cool": { brightness: rng(0,10,1), contrast: rng(0,15,2), saturation: rng(-20,5,3), temperature: rng(-40,-10,4) },
-    "Food": { brightness: rng(5,20,1), contrast: rng(5,25,2), saturation: rng(10,30,3), temperature: rng(5,25,4) },
+    "Korean":    { brightness: rng(5,20,1),   contrast: rng(-10,10,2), saturation: rng(-20,10,3), temperature: rng(-10,10,4), shadows: rng(10,40,5),  fade: rng(10,30,6), grain: rng(0,15,7) },
+    "Cinematic": { brightness: rng(-20,5,1),  contrast: rng(10,40,2),  saturation: rng(-30,0,3),  temperature: rng(-20,20,4), shadows: rng(-30,-5,5), highlights: rng(-20,10,6), vignette: rng(20,50,7) },
+    "Y2K":       { brightness: rng(0,20,1),   contrast: rng(0,30,2),   saturation: rng(10,50,3),  temperature: rng(-30,30,4), grain: rng(10,40,5),   sharpness: rng(30,70,6) },
+    "Vintage":   { brightness: rng(-10,10,1), contrast: rng(-10,20,2), saturation: rng(-40,-10,3), temperature: rng(10,40,4), fade: rng(20,50,5),    grain: rng(20,60,6) },
+    "Moody":     { brightness: rng(-30,-5,1), contrast: rng(10,40,2),  saturation: rng(-20,10,3), shadows: rng(-40,-10,4),   vignette: rng(30,70,5) },
+    "Minimal":   { brightness: rng(5,20,1),   contrast: rng(-10,10,2), saturation: rng(-30,-5,3), temperature: rng(-5,5,4),  fade: rng(5,20,5) },
+    "Aesthetic": { brightness: rng(0,15,1),   contrast: rng(-10,15,2), saturation: rng(-15,15,3), temperature: rng(0,20,4),  fade: rng(5,25,5) },
+    "Neon":      { brightness: rng(0,10,1),   contrast: rng(20,50,2),  saturation: rng(30,80,3),  sharpness: rng(40,80,4) },
+    "Warm":      { brightness: rng(0,15,1),   contrast: rng(0,20,2),   saturation: rng(0,20,3),   temperature: rng(20,50,4) },
+    "Cool":      { brightness: rng(0,10,1),   contrast: rng(0,15,2),   saturation: rng(-20,5,3),  temperature: rng(-40,-10,4) },
+    "Food":      { brightness: rng(5,20,1),   contrast: rng(5,25,2),   saturation: rng(10,30,3),  temperature: rng(5,25,4) },
   };
 
-  const defaults = { brightness: 0, contrast: 0, saturation: 0, temperature: 0, tint: 0, highlights: 0, shadows: 0, sharpness: 20, vignette: 0, grain: 0, fade: 0, hue_red: 0, hue_green: 0, hue_blue: 0, saturation_red: 0, saturation_green: 0, saturation_blue: 0 };
+  const defaults  = { brightness: 0, contrast: 0, saturation: 0, temperature: 0, tint: 0, highlights: 0, shadows: 0, sharpness: 20, vignette: 0, grain: 0, fade: 0, hue_red: 0, hue_green: 0, hue_blue: 0, saturation_red: 0, saturation_green: 0, saturation_blue: 0 };
   const catParams = catPresets[styleInfo.cat] || {};
-  const video = { ...defaults, ...catParams };
+  const video     = { ...defaults, ...catParams };
 
   const names = ["Soft Dream", "Urban Glow", "Film Noir", "Golden Touch", "Night City", "Morning Dew", "Faded Memory", "Neon Soul", "Silk Light", "Dark Matter"];
-  const name = `${styleInfo.name} — ${names[index % names.length]}`;
+  const name  = `${styleInfo.name} — ${names[index % names.length]}`;
 
   return {
-    id: `preset_${Date.now()}_${index}`,
+    id:          `preset_${Date.now()}_${index}`,
     name,
     description: `Preset ${styleInfo.cat} premium`,
-    style: styleInfo.cat,
-    swatch: styleInfo.swatch,
+    style:       styleInfo.cat,
+    swatch:      styleInfo.swatch,
     video,
-    type: state.presetType,
+    type:        state.presetType,
     generatedAt: new Date().toISOString(),
-    isFallback: true,
+    isFallback:  true,
   };
 }
 
 // ===== DISPLAY PRESET =====
 function appendPresetItem(preset) {
   const list = document.getElementById("presetList");
-  const div = document.createElement("div");
+  const div  = document.createElement("div");
   div.className = "preset-item";
   div.style.animationDelay = `${state.generatedPresets.length * 0.03}s`;
 
-  const sw = preset.swatch || ["#808080", "#606060", "#404040"];
+  const sw     = preset.swatch || ["#808080", "#606060", "#404040"];
   const badges = [];
   if (preset.type === "both" || preset.type === "video") badges.push(`<span class="preset-badge badge-xml">.xml</span>`);
   if (preset.type === "both" || preset.type === "photo") badges.push(`<span class="preset-badge badge-xmp">.xmp</span>`);
+  if (preset.isFallback) badges.push(`<span class="preset-badge" style="background:rgba(255,100,100,0.15);color:#ff6464;">fallback</span>`);
 
   div.innerHTML = `
     <div class="preset-swatch" style="background: linear-gradient(135deg, ${sw[0]}, ${sw[1]}, ${sw[2]})"></div>
@@ -521,7 +667,7 @@ function finalizeGenerate(total) {
   document.getElementById("progressSection").style.display = "none";
 
   if (state.generatedPresets.length === 0) {
-    alert("Tidak ada preset yang berhasil digenerate. Cek API key di Settings.");
+    alert("Tidak ada preset yang berhasil digenerate. Cek API key & model di Settings.");
     return;
   }
 
@@ -532,10 +678,8 @@ function finalizeGenerate(total) {
   const typeLabel = state.presetType === "both" ? ".xml + .xmp" : state.presetType === "video" ? ".xml (CapCut)" : ".xmp (Lightroom)";
   document.getElementById("resultsSub").textContent = `${state.generatedPresets.length} file ${typeLabel} siap download`;
 
-  // Scroll ke results
   resultsSection.scrollIntoView({ behavior: "smooth", block: "start" });
 
-  // Simpan ke history
   const styleName = state.activeTab === "random"
     ? "Full Random"
     : state.activeTab === "specific"
@@ -543,11 +687,11 @@ function finalizeGenerate(total) {
     : `${state.selectedMulti.length} style`;
 
   const histEntry = {
-    id: `hist_${Date.now()}`,
-    title: `${state.generatedPresets.length} Preset — ${styleName}`,
-    count: state.generatedPresets.length,
-    type: state.presetType,
-    date: new Date().toLocaleString("id-ID"),
+    id:      `hist_${Date.now()}`,
+    title:   `${state.generatedPresets.length} Preset — ${styleName}`,
+    count:   state.generatedPresets.length,
+    type:    state.presetType,
+    date:    new Date().toLocaleString("id-ID"),
     presets: [...state.generatedPresets],
   };
   state.history.unshift(histEntry);
@@ -556,7 +700,7 @@ function finalizeGenerate(total) {
 
 // ===== DOWNLOAD =====
 function generateXML(preset) {
-  const v = preset.video || {};
+  const v   = preset.video || {};
   const get = (key, def = 0) => (v[key] !== undefined ? v[key] : def);
   return `<?xml version="1.0" encoding="UTF-8"?>
 <CapCutPreset version="2.0">
@@ -589,8 +733,8 @@ function generateXML(preset) {
 }
 
 function generateXMP(preset) {
-  const v = preset.video || {};
-  const get = (key, def = 0) => (v[key] !== undefined ? v[key] : def);
+  const v      = preset.video || {};
+  const get    = (key, def = 0) => (v[key] !== undefined ? v[key] : def);
   const toXmpVal = (val, scale = 1) => (val * scale / 100).toFixed(3);
 
   return `<?xpacket begin="" id="W5M0MpCehiHzreSzNTczkc9d"?>
@@ -639,18 +783,14 @@ function sanitizeFilename(name, fallback = "preset") {
 
 function downloadSingle(preset, index = 0) {
   const fname = sanitizeFilename(preset.name, `preset_${index + 1}`);
-  if (preset.type === "both" || preset.type === "video") {
-    downloadBlob(generateXML(preset), `${fname}.xml`, "application/xml");
-  }
-  if (preset.type === "both" || preset.type === "photo") {
-    downloadBlob(generateXMP(preset), `${fname}.xmp`, "application/octet-stream");
-  }
+  if (preset.type === "both" || preset.type === "video") downloadBlob(generateXML(preset), `${fname}.xml`, "application/xml");
+  if (preset.type === "both" || preset.type === "photo") downloadBlob(generateXMP(preset), `${fname}.xmp`, "application/octet-stream");
 }
 
 function downloadBlob(content, filename, type) {
   const blob = new Blob([content], { type });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
+  const url  = URL.createObjectURL(blob);
+  const a    = document.createElement("a");
   a.href = url; a.download = filename;
   document.body.appendChild(a); a.click();
   document.body.removeChild(a);
@@ -665,7 +805,6 @@ async function downloadAll() {
   btn.disabled = true;
 
   try {
-    // Muat JSZip via CDN jika belum ada
     if (typeof JSZip === "undefined") {
       await new Promise((resolve, reject) => {
         const script = document.createElement("script");
@@ -680,12 +819,8 @@ async function downloadAll() {
 
     state.generatedPresets.forEach((preset, i) => {
       const fname = sanitizeFilename(preset.name, `preset_${i + 1}`);
-      if (preset.type === "both" || preset.type === "video") {
-        zip.file(`video_xml/${fname}_${i + 1}.xml`, generateXML(preset));
-      }
-      if (preset.type === "both" || preset.type === "photo") {
-        zip.file(`foto_xmp/${fname}_${i + 1}.xmp`, generateXMP(preset));
-      }
+      if (preset.type === "both" || preset.type === "video") zip.file(`video_xml/${fname}_${i + 1}.xml`, generateXML(preset));
+      if (preset.type === "both" || preset.type === "photo") zip.file(`foto_xmp/${fname}_${i + 1}.xmp`,  generateXMP(preset));
     });
 
     zip.file("README.txt", `PRESETFORGE — PAKET PRESET PREMIUM
